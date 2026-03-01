@@ -42,6 +42,7 @@ require 'json'
 require 'optparse'
 require 'base64'
 require 'stringio'
+require 'tempfile'
 require 'mail'
 require_relative 'lib/google_client'
 
@@ -134,13 +135,12 @@ class GmailCLI
     error('Missing --to', 'USAGE') unless options[:to]
     error('Missing --subject', 'USAGE') unless options[:subject]
 
-    msg = build_raw_message(
+    result = send_message(
       to: options[:to], subject: options[:subject],
       text: options[:text], html: options[:html],
       cc: options[:cc], bcc: options[:bcc]
     )
 
-    result = @gmail.send_user_message('me', msg)
     success(id: result.id, thread: result.thread_id, labels: result.label_ids)
   end
 
@@ -156,14 +156,13 @@ class GmailCLI
     message_id = header(headers, 'Message-ID')
     refs = [header(headers, 'References'), message_id].compact.join(' ')
 
-    msg = build_raw_message(
+    result = send_message(
       to: reply_to, subject: subject,
       text: options[:text], html: options[:html],
       in_reply_to: message_id, references: refs,
       thread_id: original.thread_id
     )
 
-    result = @gmail.send_user_message('me', msg)
     success(id: result.id, thread: result.thread_id, labels: result.label_ids)
   end
 
@@ -369,15 +368,20 @@ class GmailCLI
 
   # ── Email building ──
 
-  def build_raw_message(to:, subject:, text: nil, html: nil, cc: nil, bcc: nil,
-                        in_reply_to: nil, references: nil, thread_id: nil)
+  def send_message(to:, subject:, text: nil, html: nil, cc: nil, bcc: nil,
+                   in_reply_to: nil, references: nil, thread_id: nil)
     mail = build_mail(to: to, subject: subject, text: text, html: html,
                       cc: cc, bcc: bcc, in_reply_to: in_reply_to, references: references)
 
-    raw = Base64.urlsafe_encode64(mail.to_s)
-    msg = Google::Apis::GmailV1::Message.new(raw: raw)
+    tmpfile = Tempfile.new(['gmail', '.eml'])
+    tmpfile.write(mail.to_s)
+    tmpfile.close
+
+    msg = Google::Apis::GmailV1::Message.new
     msg.thread_id = thread_id if thread_id
-    msg
+    @gmail.send_user_message('me', msg, upload_source: tmpfile.path, content_type: 'message/rfc822')
+  ensure
+    tmpfile&.unlink
   end
 
   def build_mail(to:, subject:, text: nil, html: nil, cc: nil, bcc: nil,
