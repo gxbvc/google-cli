@@ -12,7 +12,7 @@
 #   starred      - List starred messages (--limit, --page-token)
 #   get          - Get full message (--id)
 #   thread       - Get all messages in a thread (--id)
-#   send         - Send email (--to, --subject, --text, --html, --cc, --bcc)
+#   send         - Send email (--to, --subject, --text, --html, --cc, --bcc, --attachment)
 #   reply        - Reply to message (--id, --text, --html)
 #   draft        - Create draft reply (--id, --text, --html) or new draft (--to, --subject, --text)
 #   drafts list  - List drafts (--limit, --page-token)
@@ -138,7 +138,8 @@ class GmailCLI
     result = send_message(
       to: options[:to], subject: options[:subject],
       text: options[:text], html: options[:html],
-      cc: options[:cc], bcc: options[:bcc]
+      cc: options[:cc], bcc: options[:bcc],
+      attachments: options[:attachments]
     )
 
     success(id: result.id, thread: result.thread_id, labels: result.label_ids)
@@ -369,9 +370,10 @@ class GmailCLI
   # ── Email building ──
 
   def send_message(to:, subject:, text: nil, html: nil, cc: nil, bcc: nil,
-                   in_reply_to: nil, references: nil, thread_id: nil)
+                   in_reply_to: nil, references: nil, thread_id: nil, attachments: nil)
     mail = build_mail(to: to, subject: subject, text: text, html: html,
-                      cc: cc, bcc: bcc, in_reply_to: in_reply_to, references: references)
+                      cc: cc, bcc: bcc, in_reply_to: in_reply_to, references: references,
+                      attachments: attachments)
 
     tmpfile = Tempfile.new(['gmail', '.eml'])
     tmpfile.write(mail.to_s)
@@ -385,7 +387,7 @@ class GmailCLI
   end
 
   def build_mail(to:, subject:, text: nil, html: nil, cc: nil, bcc: nil,
-                 in_reply_to: nil, references: nil)
+                 in_reply_to: nil, references: nil, attachments: nil)
     mail = Mail.new
     mail.to = to
     mail.subject = subject
@@ -405,7 +407,16 @@ class GmailCLI
       mail.content_type = 'text/plain; charset=UTF-8'
     end
 
+    attach_files(mail, attachments)
+
     mail
+  end
+
+  def attach_files(mail, attachments)
+    Array(attachments).each do |path|
+      error("Attachment not found: #{path}", 'USAGE') unless File.file?(path)
+      mail.add_file(path)
+    end
   end
 
   # ── Label modification helper ──
@@ -472,11 +483,17 @@ end
 def parse_options(*specs)
   options = {}
   parser = OptionParser.new do |opts|
-    specs.each do |name, flag, type|
+    specs.each do |name, flag, type, repeatable|
+      handler = if repeatable
+                  lambda { |v| (options[name] ||= []) << v }
+                else
+                  lambda { |v| options[name] = v }
+                end
+
       if type
-        opts.on(flag, type) { |v| options[name] = v }
+        opts.on(flag, type, &handler)
       else
-        opts.on(flag) { |v| options[name] = v }
+        opts.on(flag, &handler)
       end
     end
   end
@@ -564,13 +581,15 @@ begin
     check_help(<<~HELP)
       Usage: google-cli emails send --to ADDR --subject SUBJ [options]
         Send an email
-        --to ADDR        Recipient (required)
-        --subject SUBJ   Subject line (required)
-        --text TEXT       Plain text body
-        --html HTML       HTML body
-        --cc CC           CC recipients
-        --bcc BCC         BCC recipients
-      Example: google-cli emails send --to "bob@example.com" --subject "Hello" --text "Hi"
+        --to ADDR               Recipient (required)
+        --subject SUBJ          Subject line (required)
+        --text TEXT             Plain text body
+        --html HTML             HTML body
+        --cc CC                 CC recipients
+        --bcc BCC               BCC recipients
+        --attachment PATH       Attachment file path (repeatable)
+        --file PATH             Alias for --attachment
+      Example: google-cli emails send --to "bob@example.com" --subject "Hello" --text "Hi" --attachment ./notes.txt
     HELP
     options = parse_options(
       [:to, '--to ADDR', nil],
@@ -578,7 +597,9 @@ begin
       [:text, '--text TEXT', nil],
       [:html, '--html HTML', nil],
       [:cc, '--cc CC', nil],
-      [:bcc, '--bcc BCC', nil]
+      [:bcc, '--bcc BCC', nil],
+      [:attachments, '--attachment PATH', nil, true],
+      [:attachments, '--file PATH', nil, true]
     )
     cli.send_email(options)
 
@@ -715,7 +736,7 @@ begin
         starred      List starred messages (--limit, --page-token)
         get          Get full message (--id)
         thread       Get all messages in a thread (--id)
-        send         Send email (--to, --subject, --text, --html, --cc, --bcc)
+        send         Send email (--to, --subject, --text, --html, --cc, --bcc, --attachment)
         reply        Reply to message (--id, --text, --html)
         draft        Create draft (--id for reply, or --to --subject for new)
         drafts       Manage drafts (list, send)

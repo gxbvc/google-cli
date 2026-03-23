@@ -6,6 +6,7 @@ require 'google/apis/tasks_v1'
 require 'google/apis/drive_v3'
 require 'google/apis/people_v1'
 require 'google/apis/forms_v1'
+require 'google/apis/analyticsdata_v1beta'
 require 'stringio'
 
 module GoogleClient
@@ -32,6 +33,10 @@ module GoogleClient
 
   FORMS_SCOPES = [
     'https://www.googleapis.com/auth/forms.body'
+  ].freeze
+
+  ANALYTICS_SCOPES = [
+    'https://www.googleapis.com/auth/analytics.readonly'
   ].freeze
 
   def self.gmail_service
@@ -67,6 +72,12 @@ module GoogleClient
   def self.forms_service
     service = Google::Apis::FormsV1::FormsService.new
     service.authorization = credentials(FORMS_SCOPES)
+    service
+  end
+
+  def self.analytics_data_service
+    service = Google::Apis::AnalyticsdataV1beta::AnalyticsDataService.new
+    service.authorization = credentials(ANALYTICS_SCOPES)
     service
   end
 

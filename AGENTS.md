@@ -1,9 +1,9 @@
 # google-cli
 
-Ruby CLIs for Gmail, Calendar, Drive, Tasks. All output JSON.
+Ruby CLIs for Gmail, Calendar, Drive, Tasks, Analytics. All output JSON.
 
 ```bash
-google-cli <emails|calendar|drive|tasks> <command> [options]
+google-cli <emails|calendar|drive|tasks|analytics> <command> [options]
 ```
 
 ## emails
@@ -16,7 +16,7 @@ starred    [--limit N] [--page-token TOKEN]
 search     (alias for list --q)
 get        --id ID
 thread     --id THREAD_ID
-send       --to ADDR --subject SUBJ [--text TEXT] [--html HTML] [--cc CC] [--bcc BCC]
+send       --to ADDR --subject SUBJ [--text TEXT] [--html HTML] [--cc CC] [--bcc BCC] [--attachment PATH ...] [--file PATH ...]
 reply      --id ID [--text TEXT] [--html HTML]
 draft      --id ID [--text TEXT] [--html HTML]           # reply draft
 draft      --to ADDR --subject SUBJ [--text TEXT] [--html HTML] [--cc CC] [--bcc BCC]  # new draft
@@ -38,6 +38,7 @@ google-cli emails list --limit 10
 google-cli emails list --q "from:alice is:unread"
 google-cli emails get --id 18f1a2b3c4d5e6f7
 google-cli emails send --to "bob@x.com" --subject "Hi" --text "Hello"
+google-cli emails send --to "bob@x.com" --subject "Files" --text "See attached" --attachment ./file.pdf --attachment ./notes.txt
 google-cli emails reply --id 18f1a2b3c4d5e6f7 --text "Thanks"
 google-cli emails archive --id 18f1a2b3c4d5e6f7
 ```
@@ -119,6 +120,35 @@ google-cli tasks create --title "Buy milk" --due "2025-03-15"
 google-cli tasks complete --id TASK_ID
 ```
 
+## analytics
+
+```
+google-cli analytics <command> [options]
+
+metadata      [--property ID] [--filter TEXT]
+report        --metrics METRICS [--dimensions DIMS] [--start DATE] [--end DATE] [--limit N] [--order-by METRIC] [--filter-dim DIM] [--filter-values VALS] [--property ID]
+realtime      [--metrics METRICS] [--dimensions DIMS] [--limit N] [--property ID]
+overview      [--days N] [--property ID]
+pages         [--days N] [--limit N] [--property ID]
+sources       [--days N] [--limit N] [--property ID]
+conversions   [--days N] [--limit N] [--property ID]
+ads           [--days N] [--limit N] [--property ID]
+```
+
+All commands accept `--property ID` or use `GA4_PROPERTY_ID` env var. Date args accept: `NdaysAgo`, `yesterday`, `today`, `YYYY-MM-DD`.
+
+```bash
+google-cli analytics overview --days 7 --property 5262200068
+google-cli analytics pages --days 30 --limit 10
+google-cli analytics sources --days 7
+google-cli analytics report --metrics sessions,users --dimensions date --start 30daysAgo
+google-cli analytics realtime --dimensions country
+google-cli analytics metadata --filter "session"
+google-cli analytics ads --days 14
+```
+
 ## Auth
 
 Requires `.env` with `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`.
+
+Analytics also requires `GA4_PROPERTY_ID` (the numeric GA4 property ID) and the OAuth token must include the `analytics.readonly` scope.

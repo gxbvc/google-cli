@@ -36,6 +36,7 @@ bundle exec ruby emails.rb thread --id THREAD_ID
 
 # Send & reply
 bundle exec ruby emails.rb send --to "bob@example.com" --subject "Hello" --text "Hi Bob"
+bundle exec ruby emails.rb send --to "bob@example.com" --subject "Files" --text "See attached" --attachment ./file.pdf --file ./notes.txt
 bundle exec ruby emails.rb reply --id MESSAGE_ID --text "Thanks!"
 
 # Drafts
