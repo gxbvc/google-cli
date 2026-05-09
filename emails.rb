@@ -23,6 +23,7 @@
 #   read         - Mark message as read (--id)
 #   unread       - Mark message as unread (--id)
 #   archive      - Archive message (--id)
+#   spam         - Mark message as spam (--id)
 #   trash        - Trash message (--id)
 #   attachment   - Download attachment (--message-id, --attachment-id, --output)
 #   labels       - List labels (--list) or create (--create NAME)
@@ -230,6 +231,10 @@ class GmailCLI
 
   def archive(options)
     modify_labels(options, remove: ['INBOX'])
+  end
+
+  def spam(options)
+    modify_labels(options, add: ['SPAM'], remove: ['INBOX'])
   end
 
   def trash(options)
@@ -709,6 +714,11 @@ begin
     options = parse_options([:id, '--id ID', nil])
     cli.archive(options)
 
+  when 'spam'
+    check_help("Usage: google-cli emails spam --id MESSAGE_ID\n  Mark a message as spam (remove from INBOX, add SPAM label)\n  --id ID    Message ID (required)")
+    options = parse_options([:id, '--id ID', nil])
+    cli.spam(options)
+
   when 'trash'
     check_help("Usage: google-cli emails trash --id MESSAGE_ID\n  Move a message to trash\n  --id ID    Message ID (required)")
     options = parse_options([:id, '--id ID', nil])
@@ -746,6 +756,7 @@ begin
         read         Mark as read (--id)
         unread       Mark as unread (--id)
         archive      Archive message (--id)
+        spam         Mark message as spam (--id)
         trash        Trash message (--id)
         attachment   Download attachment (--message-id, --attachment-id, --output)
         labels       List/create labels (--list, --create)
