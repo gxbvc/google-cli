@@ -162,7 +162,8 @@ class GmailCLI
       to: reply_to, subject: subject,
       text: options[:text], html: options[:html],
       in_reply_to: message_id, references: refs,
-      thread_id: original.thread_id
+      thread_id: original.thread_id,
+      attachments: options[:attachments]
     )
 
     success(id: result.id, thread: result.thread_id, labels: result.label_ids)
@@ -239,7 +240,7 @@ class GmailCLI
 
   def trash(options)
     error('Missing --id', 'USAGE') unless options[:id]
-    result = @gmail.trash_message('me', options[:id])
+    result = @gmail.trash_user_message('me', options[:id])
     success(id: result.id, labels: result.label_ids)
   end
 
@@ -612,14 +613,18 @@ begin
     check_help(<<~HELP)
       Usage: google-cli emails reply --id MESSAGE_ID [options]
         Reply to a message
-        --id ID        Message ID to reply to (required)
-        --text TEXT    Plain text body
-        --html HTML    HTML body
+        --id ID             Message ID to reply to (required)
+        --text TEXT         Plain text body
+        --html HTML         HTML body
+        --attachment PATH   Attachment file path (repeatable)
+        --file PATH         Alias for --attachment
     HELP
     options = parse_options(
       [:id, '--id ID', nil],
       [:text, '--text TEXT', nil],
-      [:html, '--html HTML', nil]
+      [:html, '--html HTML', nil],
+      [:attachments, '--attachment PATH', nil, true],
+      [:attachments, '--file PATH', nil, true]
     )
     cli.reply(options)
 
@@ -769,7 +774,7 @@ begin
   else
     cli.error("Unknown command: #{command}", 'USAGE',
               'Commands: list, starred, get, thread, send, reply, draft, drafts, ' \
-              'delete-draft, star, unstar, read, unread, archive, trash, attachment, labels, search')
+              'delete-draft, star, unstar, read, unread, archive, spam, trash, attachment, labels, search')
   end
 rescue Google::Apis::AuthorizationError => e
   puts JSON.generate(ok: false, error: 'Authentication failed', code: 'AUTH', details: e.message)
