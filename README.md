@@ -18,6 +18,24 @@ GOOGLE_REFRESH_TOKEN=your-refresh-token
 
 Alternatively, set `GOOGLE_SERVICE_ACCOUNT_JSON` or `GOOGLE_CREDENTIALS_JSON` for service account / OAuth JSON auth.
 
+### Profiles (multi-account)
+
+Every CLI accepts a top-level `--profile NAME` flag (or `GOOGLE_PROFILE=name`). It resolves to `GOOGLE_REFRESH_TOKEN_<UPCASE>` in `.env`, falling back to `GOOGLE_REFRESH_TOKEN` when no profile is given. `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are shared across profiles.
+
+```
+GOOGLE_REFRESH_TOKEN          # default account
+GOOGLE_REFRESH_TOKEN_GXB      # --profile gxb
+```
+
+Mint a token for a new account:
+
+```bash
+cd ~/tools/google-cli
+bundle exec ruby script/authorize.rb --profile gxb
+```
+
+The script opens a browser for consent on a loopback redirect (default `http://localhost:8765/`), then prints the `GOOGLE_REFRESH_TOKEN_GXB=...` line to paste into `.env`. The `GOOGLE_CLIENT_ID` must be a "Desktop app" OAuth client (or a Web client with the loopback URL registered).
+
 ## Usage
 
 ### emails.rb — Gmail
@@ -49,6 +67,7 @@ bundle exec ruby emails.rb delete-draft --id DRAFT_ID
 # Organize
 bundle exec ruby emails.rb star --id MESSAGE_ID
 bundle exec ruby emails.rb unstar --id MESSAGE_ID
+bundle exec ruby emails.rb unstar --thread THREAD_ID
 bundle exec ruby emails.rb read --id MESSAGE_ID
 bundle exec ruby emails.rb unread --id MESSAGE_ID
 bundle exec ruby emails.rb archive --id MESSAGE_ID
@@ -86,7 +105,13 @@ bundle exec ruby calendar.rb freebusy --from "2025-03-15T00:00:00" --to "2025-03
 
 ### drive.rb — Google Drive
 
+Shared Drives (Team Drives) are supported by default. Use `drives` to list available Shared Drives, and `--drive-id` to scope a listing to one. A `--folder-id` starting with `0A` (a Shared Drive root) is auto-rewritten to `--drive-id` semantics.
+
 ```bash
+# Shared Drives
+bundle exec ruby drive.rb drives
+bundle exec ruby drive.rb list --drive-id 0AKkeVClB1gbHUk9PVA --limit 50
+
 # Browse
 bundle exec ruby drive.rb list
 bundle exec ruby drive.rb list --folder-id FOLDER_ID --limit 50

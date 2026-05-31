@@ -50,8 +50,8 @@ require_relative 'lib/google_client'
 class GmailCLI
   METADATA_HEADERS = %w[From To Cc Subject Date Message-ID References].freeze
 
-  def initialize
-    @gmail = GoogleClient.gmail_service
+  def initialize(profile: nil)
+    @gmail = GoogleClient.gmail_service(profile: profile)
   end
 
   # ── Output ──
@@ -239,9 +239,16 @@ class GmailCLI
   end
 
   def trash(options)
-    error('Missing --id', 'USAGE') unless options[:id]
-    result = @gmail.trash_user_message('me', options[:id])
-    success(id: result.id, labels: result.label_ids)
+    error('Missing --id or --thread', 'USAGE') unless options[:id] || options[:thread]
+    error('Provide only one of --id or --thread', 'USAGE') if options[:id] && options[:thread]
+
+    if options[:thread]
+      result = @gmail.trash_user_thread('me', options[:thread])
+      success(id: result.id, messages: result.messages&.map(&:id))
+    else
+      result = @gmail.trash_user_message('me', options[:id])
+      success(id: result.id, labels: result.label_ids)
+    end
   end
 
   # ── Commands: labels ──
@@ -428,14 +435,22 @@ class GmailCLI
   # ── Label modification helper ──
 
   def modify_labels(options, add: nil, remove: nil)
-    error('Missing --id', 'USAGE') unless options[:id]
+    error('Missing --id or --thread', 'USAGE') unless options[:id] || options[:thread]
+    error('Provide only one of --id or --thread', 'USAGE') if options[:id] && options[:thread]
 
     params = {}
     params[:add_label_ids] = add if add
     params[:remove_label_ids] = remove if remove
-    mod = Google::Apis::GmailV1::ModifyMessageRequest.new(**params)
-    result = @gmail.modify_message('me', options[:id], mod)
-    success(id: result.id, labels: result.label_ids)
+
+    if options[:thread]
+      mod = Google::Apis::GmailV1::ModifyThreadRequest.new(**params)
+      result = @gmail.modify_thread('me', options[:thread], mod)
+      success(id: result.id, messages: result.messages&.map(&:id))
+    else
+      mod = Google::Apis::GmailV1::ModifyMessageRequest.new(**params)
+      result = @gmail.modify_message('me', options[:id], mod)
+      success(id: result.id, labels: result.label_ids)
+    end
   end
 
   # ── Draft helpers ──
@@ -515,7 +530,8 @@ def check_help(usage_text)
 end
 
 begin
-  cli = GmailCLI.new
+  profile = GoogleClient.extract_profile!(ARGV)
+  cli = GmailCLI.new(profile: profile)
   command = ARGV.shift
 
   case command
@@ -695,38 +711,38 @@ begin
     cli.delete_draft(options)
 
   when 'star'
-    check_help("Usage: google-cli emails star --id MESSAGE_ID\n  Star a message\n  --id ID    Message ID (required)")
-    options = parse_options([:id, '--id ID', nil])
+    check_help("Usage: google-cli emails star [--id MESSAGE_ID | --thread THREAD_ID]\n  Star a message or thread")
+    options = parse_options([:id, '--id ID', nil], [:thread, '--thread ID', nil])
     cli.star(options)
 
   when 'unstar'
-    check_help("Usage: google-cli emails unstar --id MESSAGE_ID\n  Unstar a message\n  --id ID    Message ID (required)")
-    options = parse_options([:id, '--id ID', nil])
+    check_help("Usage: google-cli emails unstar [--id MESSAGE_ID | --thread THREAD_ID]\n  Unstar a message or thread")
+    options = parse_options([:id, '--id ID', nil], [:thread, '--thread ID', nil])
     cli.unstar(options)
 
   when 'read'
-    check_help("Usage: google-cli emails read --id MESSAGE_ID\n  Mark a message as read\n  --id ID    Message ID (required)")
-    options = parse_options([:id, '--id ID', nil])
+    check_help("Usage: google-cli emails read [--id MESSAGE_ID | --thread THREAD_ID]\n  Mark a message or thread as read")
+    options = parse_options([:id, '--id ID', nil], [:thread, '--thread ID', nil])
     cli.mark_read(options)
 
   when 'unread'
-    check_help("Usage: google-cli emails unread --id MESSAGE_ID\n  Mark a message as unread\n  --id ID    Message ID (required)")
-    options = parse_options([:id, '--id ID', nil])
+    check_help("Usage: google-cli emails unread [--id MESSAGE_ID | --thread THREAD_ID]\n  Mark a message or thread as unread")
+    options = parse_options([:id, '--id ID', nil], [:thread, '--thread ID', nil])
     cli.mark_unread(options)
 
   when 'archive'
-    check_help("Usage: google-cli emails archive --id MESSAGE_ID\n  Archive a message (remove from INBOX)\n  --id ID    Message ID (required)")
-    options = parse_options([:id, '--id ID', nil])
+    check_help("Usage: google-cli emails archive [--id MESSAGE_ID | --thread THREAD_ID]\n  Archive a message or thread (remove from INBOX)")
+    options = parse_options([:id, '--id ID', nil], [:thread, '--thread ID', nil])
     cli.archive(options)
 
   when 'spam'
-    check_help("Usage: google-cli emails spam --id MESSAGE_ID\n  Mark a message as spam (remove from INBOX, add SPAM label)\n  --id ID    Message ID (required)")
-    options = parse_options([:id, '--id ID', nil])
+    check_help("Usage: google-cli emails spam [--id MESSAGE_ID | --thread THREAD_ID]\n  Mark a message or thread as spam")
+    options = parse_options([:id, '--id ID', nil], [:thread, '--thread ID', nil])
     cli.spam(options)
 
   when 'trash'
-    check_help("Usage: google-cli emails trash --id MESSAGE_ID\n  Move a message to trash\n  --id ID    Message ID (required)")
-    options = parse_options([:id, '--id ID', nil])
+    check_help("Usage: google-cli emails trash [--id MESSAGE_ID | --thread THREAD_ID]\n  Move a message or thread to trash")
+    options = parse_options([:id, '--id ID', nil], [:thread, '--thread ID', nil])
     cli.trash(options)
 
   when 'labels'

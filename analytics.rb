@@ -138,7 +138,8 @@ def days_ago(n)
 end
 
 begin
-  analytics = GoogleClient.analytics_data_service
+  profile = GoogleClient.extract_profile!(ARGV)
+  analytics = GoogleClient.analytics_data_service(profile: profile)
   command = ARGV.shift
   options = {}
 

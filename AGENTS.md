@@ -72,9 +72,10 @@ google-cli calendar freebusy --from "2025-03-15T00:00:00" --to "2025-03-16T00:00
 ```
 google-cli drive <command> [options]
 
-list        [--q QUERY] [--limit N] [--folder-id ID] [--page-token TOKEN]
-search      --q QUERY [--limit N] [--page-token TOKEN]
-folders     [--limit N] [--page-token TOKEN]
+drives      [--limit N] [--page-token TOKEN]
+list        [--q QUERY] [--limit N] [--folder-id ID] [--drive-id ID] [--page-token TOKEN]
+search      --q QUERY [--limit N] [--drive-id ID] [--page-token TOKEN]
+folders     [--limit N] [--drive-id ID] [--page-token TOKEN]
 get         --id ID
 download    --id ID [--output PATH] [--export-format FMT]
 upload      --path PATH [--name NAME] [--folder-id ID] [--mime-type TYPE]
@@ -91,7 +92,11 @@ permissions --id ID
 
 Export formats: `txt`, `pdf`, `docx`, `html`, `csv`, `xlsx`, `pptx`
 
+Shared Drives (Team Drives): all calls are Shared-Drive-aware by default. Use `drives` to list available Shared Drives, and `--drive-id` to scope `list` / `search` / `folders` to one. A `--folder-id` starting with `0A` (a Shared Drive root) is auto-treated as `--drive-id`.
+
 ```bash
+google-cli drive drives
+google-cli drive list --drive-id 0AKkeVClB1gbHUk9PVA --limit 50
 google-cli drive list --limit 10
 google-cli drive search --q "quarterly report"
 google-cli drive download --id FILE_ID --export-format pdf --output report.pdf
@@ -152,3 +157,27 @@ google-cli analytics ads --days 14
 Requires `.env` with `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`.
 
 Analytics also requires `GA4_PROPERTY_ID` (the numeric GA4 property ID) and the OAuth token must include the `analytics.readonly` scope.
+
+### Profiles (multi-account)
+
+Every subcommand accepts a top-level `--profile NAME` flag (or set `GOOGLE_PROFILE=name` in the shell). It resolves to `GOOGLE_REFRESH_TOKEN_<UPCASE>` in `.env`, falling back to the default `GOOGLE_REFRESH_TOKEN` when no profile is given. `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` are shared across profiles.
+
+```
+GOOGLE_REFRESH_TOKEN          # default (christian.genco@gmail.com)
+GOOGLE_REFRESH_TOKEN_GXB      # christian@gxb.vc
+```
+
+```bash
+google-cli --profile gxb drive drives
+google-cli --profile gxb drive list --drive-id 0AKkeVClB1gbHUk9PVA
+GOOGLE_PROFILE=gxb google-cli emails list --limit 5
+```
+
+### Minting a refresh token
+
+```bash
+cd ~/tools/google-cli
+bundle exec ruby script/authorize.rb --profile gxb
+```
+
+Opens a browser for consent, captures the loopback redirect, and prints the `GOOGLE_REFRESH_TOKEN_GXB=...` line to paste into `~/tools/.env`. Requests the union of Gmail / Calendar / Drive / Tasks / People / Forms / Analytics scopes so one token works everywhere. Pick the right account at the consent screen.

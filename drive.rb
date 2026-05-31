@@ -3,13 +3,16 @@
 #
 # Purpose:
 #   Google Drive CLI with file operations. Outputs compact JSON for LLM parsing.
+#   Shared Drive (Team Drive) aware: every call passes supports_all_drives,
+#   and listings include items from all drives by default.
 #
 # Usage:
 #   bundle exec ruby tools/google/drive.rb <command> [options]
 #
 # Commands:
-#   list        - List files (--q, --limit, --folder-id, --page-token)
-#   search      - Full-text content search (--q, --limit, --page-token)
+#   drives      - List Shared Drives the user can access (--limit, --page-token)
+#   list        - List files (--q, --limit, --folder-id, --drive-id, --all-drives, --page-token)
+#   search      - Full-text content search (--q, --limit, --drive-id, --page-token)
 #   get         - Get file metadata (--id)
 #   download    - Download file content (--id, --output, --export-format)
 #   upload      - Upload file (--path, --name, --folder-id, --mime-type)
@@ -22,10 +25,15 @@
 #   share       - Share file (--id, --email, --anyone, --role)
 #   unshare     - Remove sharing (--id, --permission-id)
 #   permissions - List file permissions (--id)
-#   folders     - List folders (--limit, --page-token)
+#   folders     - List folders (--limit, --drive-id, --page-token)
+#
+# Profiles:
+#   --profile NAME    Use GOOGLE_REFRESH_TOKEN_<NAME> instead of the default token.
+#                     e.g. --profile gxb -> GOOGLE_REFRESH_TOKEN_GXB
 #
 # Environment:
 #   - GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN (OAuth)
+#   - GOOGLE_REFRESH_TOKEN_<PROFILE> for additional profiles
 #   - Or GOOGLE_SERVICE_ACCOUNT_JSON / GOOGLE_CREDENTIALS_JSON
 #
 # Safety:
@@ -35,24 +43,23 @@
 #   - Outputs single-line JSON to stdout, logs to stderr
 #   - list --q uses Drive metadata query syntax (name, mimeType, etc.)
 #   - search --q searches inside file contents (fullText contains)
+#   - Folder IDs starting with "0A" are Shared Drive root IDs; the CLI rewrites
+#     --folder-id 0A... into --drive-id semantics automatically.
 
 require 'json'
 require 'optparse'
 require_relative 'lib/google_client'
 
 class DriveCLI
-  COMMON_FIELDS = 'id,name,mimeType,size,createdTime,modifiedTime,parents,webViewLink,starred,trashed,owners,shared,sharingUser,description'.freeze
+  COMMON_FIELDS = 'id,name,mimeType,size,createdTime,modifiedTime,parents,webViewLink,starred,trashed,owners,shared,sharingUser,description,driveId'.freeze
 
   EXPORT_FORMATS = {
-    # Docs
     'text/plain' => 'txt',
     'application/pdf' => 'pdf',
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'docx',
     'text/html' => 'html',
-    # Sheets
     'text/csv' => 'csv',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => 'xlsx',
-    # Presentations
     'application/vnd.openxmlformats-officedocument.presentationml.presentation' => 'pptx',
   }.freeze
 
@@ -73,8 +80,8 @@ class DriveCLI
     'application/vnd.google-apps.presentation' => 'text/plain',
   }.freeze
 
-  def initialize
-    @drive = GoogleClient.drive_service
+  def initialize(profile: nil)
+    @drive = GoogleClient.drive_service(profile: profile)
   end
 
   # ── Output ──
@@ -105,6 +112,7 @@ class DriveCLI
       trashed: file.trashed,
       description: file.description,
       shared: file.shared,
+      drive_id: file.drive_id,
     }
 
     if file.owners&.any?
@@ -118,34 +126,82 @@ class DriveCLI
     result.compact
   end
 
+  def extract_drive(drive)
+    {
+      id: drive.id,
+      name: drive.name,
+      created: drive.created_time&.to_s,
+    }.compact
+  end
+
   def resolve_export_mime(format_str, file_mime_type)
     return DEFAULT_EXPORTS[file_mime_type] || 'text/plain' unless format_str
 
-    # Try as alias first (e.g., "pdf", "docx")
     mime = EXPORT_ALIASES[format_str.downcase]
     return mime if mime
 
-    # Try as raw mime type
     return format_str if EXPORT_FORMATS.key?(format_str)
 
     error("Unknown export format: #{format_str}", 'USAGE',
           "Supported: #{EXPORT_ALIASES.keys.join(', ')}")
   end
 
+  # A folder id starting with "0A" is a Shared Drive root, not a regular folder.
+  # 'driveRootId in parents' is rejected by the API, so we promote it to drive-id.
+  def normalize_scope(options)
+    folder_id = options[:folder_id]
+    drive_id  = options[:drive_id]
+
+    if folder_id && folder_id.start_with?('0A')
+      drive_id ||= folder_id
+      folder_id = nil
+    end
+
+    [folder_id, drive_id]
+  end
+
   # ── Commands ──
+
+  def drives(options)
+    limit = options[:limit] || 50
+
+    list_opts = {
+      page_size: limit,
+      fields: 'nextPageToken,drives(id,name,createdTime)'
+    }
+    list_opts[:page_token] = options[:page_token] if options[:page_token]
+
+    result = @drive.list_drives(**list_opts)
+    drives = (result.drives || []).map { |d| extract_drive(d) }
+    data = { drives: drives }
+    data[:next_page_token] = result.next_page_token if result.next_page_token
+    success(data)
+  end
 
   def list(options)
     limit = options[:limit] || 20
+    folder_id, drive_id = normalize_scope(options)
+
     query_parts = []
     query_parts << options[:q] if options[:q]
-    query_parts << "'#{options[:folder_id]}' in parents" if options[:folder_id]
+    query_parts << "'#{folder_id}' in parents" if folder_id
     query = query_parts.empty? ? nil : query_parts.join(' and ')
 
     list_opts = {
       q: query,
       page_size: limit,
-      fields: "nextPageToken,files(#{COMMON_FIELDS})"
+      fields: "nextPageToken,files(#{COMMON_FIELDS})",
+      supports_all_drives: true,
+      include_items_from_all_drives: true,
     }
+
+    if drive_id
+      list_opts[:corpora] = 'drive'
+      list_opts[:drive_id] = drive_id
+    else
+      list_opts[:corpora] = 'allDrives'
+    end
+
     list_opts[:page_token] = options[:page_token] if options[:page_token]
 
     result = @drive.list_files(**list_opts)
@@ -160,13 +216,24 @@ class DriveCLI
     error('Missing --q', 'USAGE') unless options[:q]
 
     limit = options[:limit] || 20
+    _folder_id, drive_id = normalize_scope(options)
     query = "fullText contains '#{options[:q].gsub("'", "\\\\'")}'"
 
     list_opts = {
       q: query,
       page_size: limit,
-      fields: "nextPageToken,files(#{COMMON_FIELDS})"
+      fields: "nextPageToken,files(#{COMMON_FIELDS})",
+      supports_all_drives: true,
+      include_items_from_all_drives: true,
     }
+
+    if drive_id
+      list_opts[:corpora] = 'drive'
+      list_opts[:drive_id] = drive_id
+    else
+      list_opts[:corpora] = 'allDrives'
+    end
+
     list_opts[:page_token] = options[:page_token] if options[:page_token]
 
     result = @drive.list_files(**list_opts)
@@ -179,12 +246,23 @@ class DriveCLI
 
   def folders(options)
     limit = options[:limit] || 50
+    _folder_id, drive_id = normalize_scope(options)
 
     list_opts = {
       q: "mimeType='application/vnd.google-apps.folder' and trashed=false",
       page_size: limit,
-      fields: "nextPageToken,files(#{COMMON_FIELDS})"
+      fields: "nextPageToken,files(#{COMMON_FIELDS})",
+      supports_all_drives: true,
+      include_items_from_all_drives: true,
     }
+
+    if drive_id
+      list_opts[:corpora] = 'drive'
+      list_opts[:drive_id] = drive_id
+    else
+      list_opts[:corpora] = 'allDrives'
+    end
+
     list_opts[:page_token] = options[:page_token] if options[:page_token]
 
     result = @drive.list_files(**list_opts)
@@ -198,14 +276,14 @@ class DriveCLI
   def get(options)
     error('Missing --id', 'USAGE') unless options[:id]
 
-    file = @drive.get_file(options[:id], fields: COMMON_FIELDS)
+    file = @drive.get_file(options[:id], fields: COMMON_FIELDS, supports_all_drives: true)
     success(extract_file(file))
   end
 
   def download(options)
     error('Missing --id', 'USAGE') unless options[:id]
 
-    file = @drive.get_file(options[:id], fields: 'id,name,mimeType')
+    file = @drive.get_file(options[:id], fields: 'id,name,mimeType', supports_all_drives: true)
 
     if file.mime_type.start_with?('application/vnd.google-apps.')
       export_mime = resolve_export_mime(options[:export_format], file.mime_type)
@@ -219,11 +297,11 @@ class DriveCLI
       end
     else
       if options[:output]
-        @drive.get_file(options[:id], download_dest: options[:output])
+        @drive.get_file(options[:id], download_dest: options[:output], supports_all_drives: true)
         success(downloaded: true, path: options[:output])
       else
         content = StringIO.new
-        @drive.get_file(options[:id], download_dest: content)
+        @drive.get_file(options[:id], download_dest: content, supports_all_drives: true)
         success(content: content.string.force_encoding('UTF-8'))
       end
     end
@@ -242,7 +320,8 @@ class DriveCLI
       metadata,
       upload_source: options[:path],
       content_type: options[:mime_type] || 'application/octet-stream',
-      fields: COMMON_FIELDS
+      fields: COMMON_FIELDS,
+      supports_all_drives: true
     )
 
     success(extract_file(result))
@@ -257,7 +336,7 @@ class DriveCLI
     )
     metadata.parents = [options[:folder_id]] if options[:folder_id]
 
-    result = @drive.create_file(metadata, fields: COMMON_FIELDS)
+    result = @drive.create_file(metadata, fields: COMMON_FIELDS, supports_all_drives: true)
     success(extract_file(result))
   end
 
@@ -270,7 +349,7 @@ class DriveCLI
     )
     metadata.parents = [options[:folder_id]] if options[:folder_id]
 
-    result = @drive.create_file(metadata, fields: COMMON_FIELDS)
+    result = @drive.create_file(metadata, fields: COMMON_FIELDS, supports_all_drives: true)
     success(extract_file(result))
   end
 
@@ -281,14 +360,14 @@ class DriveCLI
     metadata.name = options[:name] if options[:name]
     metadata.description = options[:description] if options[:description]
 
-    result = @drive.update_file(options[:id], metadata, fields: COMMON_FIELDS)
+    result = @drive.update_file(options[:id], metadata, fields: COMMON_FIELDS, supports_all_drives: true)
     success(extract_file(result))
   end
 
   def delete(options)
     error('Missing --id', 'USAGE') unless options[:id]
 
-    @drive.delete_file(options[:id])
+    @drive.delete_file(options[:id], supports_all_drives: true)
     success(deleted: true, id: options[:id])
   end
 
@@ -299,7 +378,7 @@ class DriveCLI
     metadata.name = options[:name] if options[:name]
     metadata.parents = [options[:folder_id]] if options[:folder_id]
 
-    result = @drive.copy_file(options[:id], metadata, fields: COMMON_FIELDS)
+    result = @drive.copy_file(options[:id], metadata, fields: COMMON_FIELDS, supports_all_drives: true)
     success(extract_file(result))
   end
 
@@ -307,8 +386,7 @@ class DriveCLI
     error('Missing --id', 'USAGE') unless options[:id]
     error('Missing --folder-id', 'USAGE') unless options[:folder_id]
 
-    # Get current parents
-    file = @drive.get_file(options[:id], fields: 'id,parents')
+    file = @drive.get_file(options[:id], fields: 'id,parents', supports_all_drives: true)
     previous_parents = (file.parents || []).join(',')
 
     result = @drive.update_file(
@@ -316,7 +394,8 @@ class DriveCLI
       Google::Apis::DriveV3::File.new,
       add_parents: options[:folder_id],
       remove_parents: previous_parents,
-      fields: COMMON_FIELDS
+      fields: COMMON_FIELDS,
+      supports_all_drives: true
     )
     success(extract_file(result))
   end
@@ -341,7 +420,11 @@ class DriveCLI
       error('Provide --email or --anyone', 'USAGE')
     end
 
-    result = @drive.create_permission(options[:id], permission, fields: 'id,type,role,emailAddress')
+    result = @drive.create_permission(
+      options[:id], permission,
+      fields: 'id,type,role,emailAddress',
+      supports_all_drives: true
+    )
     success(
       permission_id: result.id,
       type: result.type,
@@ -354,14 +437,18 @@ class DriveCLI
     error('Missing --id', 'USAGE') unless options[:id]
     error('Missing --permission-id', 'USAGE') unless options[:permission_id]
 
-    @drive.delete_permission(options[:id], options[:permission_id])
+    @drive.delete_permission(options[:id], options[:permission_id], supports_all_drives: true)
     success(deleted: true, file_id: options[:id], permission_id: options[:permission_id])
   end
 
   def permissions(options)
     error('Missing --id', 'USAGE') unless options[:id]
 
-    result = @drive.list_permissions(options[:id], fields: 'permissions(id,type,role,emailAddress,displayName)')
+    result = @drive.list_permissions(
+      options[:id],
+      fields: 'permissions(id,type,role,emailAddress,displayName)',
+      supports_all_drives: true
+    )
     perms = (result.permissions || []).map do |p|
       {
         id: p.id,
@@ -394,6 +481,7 @@ end
 
 ID_OPT = [:id, '--id ID', nil].freeze
 FOLDER_ID_OPT = [:folder_id, '--folder-id ID', nil].freeze
+DRIVE_ID_OPT = [:drive_id, '--drive-id ID', nil].freeze
 LIMIT_OPT = [:limit, '--limit N', Integer].freeze
 PAGE_TOKEN_OPT = [:page_token, '--page-token TOKEN', nil].freeze
 NAME_OPT = [:name, '--name NAME', nil].freeze
@@ -406,23 +494,40 @@ def check_help(usage_text)
 end
 
 begin
-  cli = DriveCLI.new
+  profile = GoogleClient.extract_profile!(ARGV)
+  cli = DriveCLI.new(profile: profile)
   command = ARGV.shift
 
   case command
+  when 'drives'
+    check_help(<<~HELP)
+      Usage: google-cli drive drives [options]
+        List Shared Drives the authenticated user can access
+        --limit N            Max results (default: 50)
+        --page-token TOKEN   Pagination token
+    HELP
+    options = parse_options(
+      LIMIT_OPT,
+      PAGE_TOKEN_OPT
+    )
+    cli.drives(options)
+
   when 'list'
     check_help(<<~HELP)
       Usage: google-cli drive list [options]
-        List files (uses Drive metadata query syntax)
+        List files (uses Drive metadata query syntax). Searches across My Drive
+        and Shared Drives by default.
         --q QUERY            Drive query (e.g., "name contains 'report'")
         --limit N            Max results (default: 20)
-        --folder-id ID       List files in folder
+        --folder-id ID       List files in folder (0A... is auto-treated as --drive-id)
+        --drive-id ID        Scope to a specific Shared Drive
         --page-token TOKEN   Pagination token
     HELP
     options = parse_options(
       [:q, '--q QUERY', nil],
       LIMIT_OPT,
       FOLDER_ID_OPT,
+      DRIVE_ID_OPT,
       PAGE_TOKEN_OPT
     )
     cli.list(options)
@@ -433,11 +538,13 @@ begin
         Full-text content search inside files
         --q QUERY            Search query (required)
         --limit N            Max results (default: 20)
+        --drive-id ID        Scope to a specific Shared Drive
         --page-token TOKEN   Pagination token
     HELP
     options = parse_options(
       [:q, '--q QUERY', nil],
       LIMIT_OPT,
+      DRIVE_ID_OPT,
       PAGE_TOKEN_OPT
     )
     cli.search(options)
@@ -447,10 +554,12 @@ begin
       Usage: google-cli drive folders [options]
         List folders
         --limit N            Max results (default: 50)
+        --drive-id ID        Scope to a specific Shared Drive
         --page-token TOKEN   Pagination token
     HELP
     options = parse_options(
       LIMIT_OPT,
+      DRIVE_ID_OPT,
       PAGE_TOKEN_OPT
     )
     cli.folders(options)
@@ -608,9 +717,10 @@ begin
       google-cli drive - Google Drive CLI
 
       Commands:
-        list          List files (--q, --limit, --folder-id)
-        search        Full-text content search (--q)
-        folders       List folders (--limit)
+        drives        List Shared Drives (--limit)
+        list          List files (--q, --limit, --folder-id, --drive-id)
+        search        Full-text content search (--q, --drive-id)
+        folders       List folders (--limit, --drive-id)
         get           Get file metadata (--id)
         download      Download file (--id, --output, --export-format)
         upload        Upload file (--path, --name, --folder-id)
@@ -624,13 +734,16 @@ begin
         unshare       Remove sharing (--id, --permission-id)
         permissions   List permissions (--id)
 
+      Global flags:
+        --profile NAME   Use GOOGLE_REFRESH_TOKEN_<NAME> (e.g. --profile gxb)
+
       Run: google-cli drive <command> --help for details
     HELP
     exit 0
 
   else
     cli.error("Unknown command: #{command}", 'USAGE',
-      'Commands: list, search, get, download, upload, create, mkdir, update, delete, copy, move, share, unshare, permissions, folders')
+      'Commands: drives, list, search, get, download, upload, create, mkdir, update, delete, copy, move, share, unshare, permissions, folders')
   end
 
 rescue Google::Apis::AuthorizationError => e

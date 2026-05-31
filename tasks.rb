@@ -76,7 +76,8 @@ def check_help(usage_text)
 end
 
 begin
-  tasks = GoogleClient.tasks_service
+  profile = GoogleClient.extract_profile!(ARGV)
+  tasks = GoogleClient.tasks_service(profile: profile)
   command = ARGV.shift
   options = {}
 

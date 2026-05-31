@@ -35,8 +35,8 @@ require 'time'
 require_relative 'lib/google_client'
 
 class CalendarCLI
-  def initialize
-    @calendar = GoogleClient.calendar_service
+  def initialize(profile: nil)
+    @calendar = GoogleClient.calendar_service(profile: profile)
   end
 
   # ── Output ──
@@ -295,7 +295,8 @@ def check_help(usage_text)
 end
 
 begin
-  cli = CalendarCLI.new
+  profile = GoogleClient.extract_profile!(ARGV)
+  cli = CalendarCLI.new(profile: profile)
   command = ARGV.shift
 
   case command
