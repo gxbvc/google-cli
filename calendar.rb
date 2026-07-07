@@ -217,7 +217,8 @@ class CalendarCLI
     error('Missing --id', 'USAGE') unless options[:id]
 
     cal_id = options[:calendar_id] || 'primary'
-    @calendar.delete_event(cal_id, options[:id])
+    # Notify attendees of the cancellation (no-op if the event has none).
+    @calendar.delete_event(cal_id, options[:id], send_updates: 'all')
     success(deleted: true, id: options[:id])
   end
 
