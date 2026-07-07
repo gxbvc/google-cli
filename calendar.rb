@@ -180,7 +180,10 @@ class CalendarCLI
       event.attendees = emails.map { |e| Google::Apis::CalendarV3::EventAttendee.new(email: e) }
     end
 
-    result = @calendar.insert_event(cal_id, event)
+    # Send email invitations to attendees when present (default API behavior
+    # is to add them silently without notifying).
+    send_updates = options[:attendees] ? 'all' : nil
+    result = @calendar.insert_event(cal_id, event, send_updates: send_updates)
     success(extract_event(result))
   end
 
