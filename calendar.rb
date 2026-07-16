@@ -66,7 +66,7 @@ class CalendarCLI
       status: event.status,
       location: event.location,
       description: desc,
-      attendees: (event.attendees || []).map { |a| { email: a.email, response: a.response_status } },
+      attendees: (event.attendees || []).map { |a| { email: a.email, response: a.response_status, optional: a.optional == true } },
       organizer: event.organizer ? { email: event.organizer.email, self: event.organizer.self? } : nil,
       html_link: event.html_link,
       recurring_event_id: event.recurring_event_id,
@@ -110,6 +110,16 @@ class CalendarCLI
   def parse_datetime(str)
     return nil unless str
     Google::Apis::CalendarV3::EventDateTime.new(date_time: Time.parse(str).iso8601)
+  end
+
+  # Build the attendee list from --attendees (required) and
+  # --optional-attendees (marked optional: true so calendars/UIs render them
+  # as optional). Returns [] when neither is given.
+  def build_attendees(options)
+    required = (options[:attendees] || '').split(',').map(&:strip).reject(&:empty?)
+    optional = (options[:optional_attendees] || '').split(',').map(&:strip).reject(&:empty?)
+    required.map { |e| Google::Apis::CalendarV3::EventAttendee.new(email: e) } +
+      optional.map { |e| Google::Apis::CalendarV3::EventAttendee.new(email: e, optional: true) }
   end
 
   def parse_date(str)
@@ -175,14 +185,12 @@ class CalendarCLI
       event.end = parse_datetime(options[:end])
     end
 
-    if options[:attendees]
-      emails = options[:attendees].split(',').map(&:strip)
-      event.attendees = emails.map { |e| Google::Apis::CalendarV3::EventAttendee.new(email: e) }
-    end
+    attendees = build_attendees(options)
+    event.attendees = attendees unless attendees.empty?
 
     # Send email invitations to attendees when present (default API behavior
     # is to add them silently without notifying).
-    send_updates = options[:attendees] ? 'all' : nil
+    send_updates = attendees.empty? ? nil : 'all'
     result = @calendar.insert_event(cal_id, event, send_updates: send_updates)
     success(extract_event(result))
   end
@@ -204,10 +212,8 @@ class CalendarCLI
       event.end = options[:all_day] ? parse_date(options[:end]) : parse_datetime(options[:end])
     end
 
-    if options[:attendees]
-      emails = options[:attendees].split(',').map(&:strip)
-      event.attendees = emails.map { |e| Google::Apis::CalendarV3::EventAttendee.new(email: e) }
-    end
+    attendees = build_attendees(options)
+    event.attendees = attendees unless attendees.empty?
 
     result = @calendar.update_event(cal_id, options[:id], event)
     success(extract_event(result))
@@ -353,6 +359,7 @@ begin
         --description DESC    Event description
         --location LOC        Event location
         --attendees EMAILS    Comma-separated attendee emails
+        --optional-attendees EMAILS  Comma-separated attendees marked optional
         --all-day             Create all-day event (use date format YYYY-MM-DD)
         --calendar-id ID      Calendar ID (default: primary)
       Example: google-cli calendar create --summary "Meeting" --start "2025-01-15T10:00:00" --end "2025-01-15T11:00:00"
@@ -365,6 +372,7 @@ begin
       [:description, '--description DESC', nil],
       [:location, '--location LOC', nil],
       [:attendees, '--attendees EMAILS', nil],
+      [:optional_attendees, '--optional-attendees EMAILS', nil],
       [:all_day, '--all-day', nil]
     )
     cli.create(options)
@@ -380,6 +388,7 @@ begin
         --description DESC    New description
         --location LOC        New location
         --attendees EMAILS    New attendee list (comma-separated)
+        --optional-attendees EMAILS  Attendees marked optional (comma-separated)
         --all-day             Use date format for start/end
         --calendar-id ID      Calendar ID (default: primary)
     HELP
@@ -392,6 +401,7 @@ begin
       [:description, '--description DESC', nil],
       [:location, '--location LOC', nil],
       [:attendees, '--attendees EMAILS', nil],
+      [:optional_attendees, '--optional-attendees EMAILS', nil],
       [:all_day, '--all-day', nil]
     )
     cli.update(options)
