@@ -17,7 +17,7 @@ search     (alias for list --q)
 get        --id ID
 thread     --id THREAD_ID
 send       --to ADDR --subject SUBJ [--text TEXT] [--html HTML] [--cc CC] [--bcc BCC] [--attachment PATH ...] [--file PATH ...]
-reply      --id ID [--text TEXT] [--html HTML]
+reply      --id ID [--text TEXT] [--html HTML] [--cc CC] [--bcc BCC]
 draft      --id ID [--text TEXT] [--html HTML]           # reply draft
 draft      --to ADDR --subject SUBJ [--text TEXT] [--html HTML] [--cc CC] [--bcc BCC]  # new draft
 drafts list  [--limit N] [--page-token TOKEN]

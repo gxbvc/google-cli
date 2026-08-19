@@ -161,6 +161,7 @@ class GmailCLI
     result = send_message(
       to: reply_to, subject: subject,
       text: options[:text], html: options[:html],
+      cc: options[:cc], bcc: options[:bcc],
       in_reply_to: message_id, references: refs,
       thread_id: original.thread_id,
       attachments: options[:attachments]
@@ -632,6 +633,8 @@ begin
         --id ID             Message ID to reply to (required)
         --text TEXT         Plain text body
         --html HTML         HTML body
+        --cc CC             CC recipients
+        --bcc BCC           BCC recipients
         --attachment PATH   Attachment file path (repeatable)
         --file PATH         Alias for --attachment
     HELP
@@ -639,6 +642,8 @@ begin
       [:id, '--id ID', nil],
       [:text, '--text TEXT', nil],
       [:html, '--html HTML', nil],
+      [:cc, '--cc CC', nil],
+      [:bcc, '--bcc BCC', nil],
       [:attachments, '--attachment PATH', nil, true],
       [:attachments, '--file PATH', nil, true]
     )
