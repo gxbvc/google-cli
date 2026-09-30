@@ -3,7 +3,7 @@
 Ruby CLIs for Gmail, Calendar, Drive, Tasks, Analytics. All output JSON.
 
 ```bash
-google-cli <emails|calendar|drive|tasks|analytics> <command> [options]
+google-cli <emails|calendar|drive|tasks|analytics> <command> [options]   # "gmail" is an alias for "emails"
 ```
 
 ## emails
