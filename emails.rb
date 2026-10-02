@@ -339,13 +339,13 @@ class GmailCLI
       begin
         padded = data + '=' * ((4 - data.length % 4) % 4)
         decoded = Base64.urlsafe_decode64(padded)
-        return decoded.encode('UTF-8', invalid: :replace, undef: :replace, replace: '?')
+        return decoded.dup.force_encoding('UTF-8').scrub('?')
       rescue ArgumentError
         # Not valid base64, treat as plain text
       end
     end
 
-    data.encode('UTF-8', invalid: :replace, undef: :replace, replace: '?')
+    data.dup.force_encoding('UTF-8').scrub('?')
   end
 
   def decode_attachment(data)
@@ -383,8 +383,31 @@ class GmailCLI
 
   # ── Email building ──
 
+  # Every email this CLI sends (send, reply) ends with this footer, so readers
+  # can tell agent-written email from email Christian typed himself. Same idea
+  # as the robot emoji in slack-cli and imessages-cli. Drafts get no footer,
+  # because a person reviews and sends those. There is deliberately no opt-out.
+  AGENT_FOOTER = "Sent by my agent \u{1F916}"
+  AGENT_FOOTER_HTML = %(<div style="color:#888888;font-size:12px">#{AGENT_FOOTER}</div>)
+
+  def with_footer_text(text)
+    return text if text&.include?(AGENT_FOOTER)
+    return AGENT_FOOTER if text.nil? || text.strip.empty?
+
+    "#{text.rstrip}\n\n#{AGENT_FOOTER}"
+  end
+
+  def with_footer_html(html)
+    return html if html.include?(AGENT_FOOTER)
+
+    footer = "<br><br>#{AGENT_FOOTER_HTML}"
+    html.match?(%r{</body>}i) ? html.sub(%r{</body>}i) { "#{footer}</body>" } : "#{html}#{footer}"
+  end
+
   def send_message(to:, subject:, text: nil, html: nil, cc: nil, bcc: nil,
                    in_reply_to: nil, references: nil, thread_id: nil, attachments: nil)
+    html = with_footer_html(html) if html
+    text = with_footer_text(text) if text || !html
     mail = build_mail(to: to, subject: subject, text: text, html: html,
                       cc: cc, bcc: bcc, in_reply_to: in_reply_to, references: references,
                       attachments: attachments)
@@ -603,7 +626,7 @@ begin
   when 'send'
     check_help(<<~HELP)
       Usage: google-cli emails send --to ADDR --subject SUBJ [options]
-        Send an email
+        Send an email (always ends with "Sent by my agent" and a robot emoji)
         --to ADDR               Recipient (required)
         --subject SUBJ          Subject line (required)
         --text TEXT             Plain text body
@@ -629,7 +652,7 @@ begin
   when 'reply'
     check_help(<<~HELP)
       Usage: google-cli emails reply --id MESSAGE_ID [options]
-        Reply to a message
+        Reply to a message (always ends with "Sent by my agent" and a robot emoji)
         --id ID             Message ID to reply to (required)
         --text TEXT         Plain text body
         --html HTML         HTML body
