@@ -8,7 +8,7 @@ google-cli <emails|calendar|drive|tasks|analytics> <command> [options]   # "gmai
 
 ## emails
 
-**Every email from `send` and `reply` ends with "Sent by my agent 🤖"** (gray footer in HTML; no opt-out, never doubled). This marks it as agent-written, like the 🤖 prefix in slack-cli and imessages-cli. Do not add it yourself. Drafts get no footer, because Christian reviews and sends those.
+**Every email from `send` and `reply` ends with "Sent from my agent 🤖"** (gray footer in HTML; no opt-out, never doubled). This marks it as agent-written, like the 🤖 prefix in slack-cli and imessages-cli. Do not add it yourself. Drafts get no footer, because Christian reviews and sends those.
 
 ```
 google-cli emails <command> [options]

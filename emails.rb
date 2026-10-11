@@ -387,7 +387,7 @@ class GmailCLI
   # can tell agent-written email from email Christian typed himself. Same idea
   # as the robot emoji in slack-cli and imessages-cli. Drafts get no footer,
   # because a person reviews and sends those. There is deliberately no opt-out.
-  AGENT_FOOTER = "Sent by my agent \u{1F916}"
+  AGENT_FOOTER = "Sent from my agent \u{1F916}"
   AGENT_FOOTER_HTML = %(<div style="color:#888888;font-size:12px">#{AGENT_FOOTER}</div>)
 
   def with_footer_text(text)
@@ -626,7 +626,7 @@ begin
   when 'send'
     check_help(<<~HELP)
       Usage: google-cli emails send --to ADDR --subject SUBJ [options]
-        Send an email (always ends with "Sent by my agent" and a robot emoji)
+        Send an email (always ends with "Sent from my agent" and a robot emoji)
         --to ADDR               Recipient (required)
         --subject SUBJ          Subject line (required)
         --text TEXT             Plain text body
@@ -652,7 +652,7 @@ begin
   when 'reply'
     check_help(<<~HELP)
       Usage: google-cli emails reply --id MESSAGE_ID [options]
-        Reply to a message (always ends with "Sent by my agent" and a robot emoji)
+        Reply to a message (always ends with "Sent from my agent" and a robot emoji)
         --id ID             Message ID to reply to (required)
         --text TEXT         Plain text body
         --html HTML         HTML body
