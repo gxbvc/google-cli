@@ -13,7 +13,7 @@
 #   get          - Get full message (--id)
 #   thread       - Get all messages in a thread (--id)
 #   send         - Send email (--to, --subject, --text, --html, --cc, --bcc, --attachment)
-#   reply        - Reply to message (--id, --text, --html)
+#   reply        - Reply in the thread (--id, --text, --html, --cc, --bcc, --attachment)
 #   draft        - Create draft reply (--id, --text, --html) or new draft (--to, --subject, --text)
 #   drafts list  - List drafts (--limit, --page-token)
 #   drafts send  - Send an existing draft (--id)
@@ -152,16 +152,19 @@ class GmailCLI
     original = @gmail.get_user_message('me', options[:id], format: 'metadata',
                                        metadata_headers: %w[From To Subject Message-ID References])
     headers = original.payload&.headers || []
-    reply_to = header(headers, 'Reply-To') || header(headers, 'From')
     subject = header(headers, 'Subject')
     subject = "Re: #{subject}" unless subject&.start_with?('Re:')
     message_id = header(headers, 'Message-ID')
     refs = [header(headers, 'References'), message_id].compact.join(' ')
 
+    to = reply_to_addresses(headers)
+    cc = extra_addresses(options[:cc], taken: to)
+    bcc = extra_addresses(options[:bcc], taken: to + cc)
+
     result = send_message(
-      to: reply_to, subject: subject,
+      to: to, subject: subject,
       text: options[:text], html: options[:html],
-      cc: options[:cc], bcc: options[:bcc],
+      cc: cc.empty? ? nil : cc, bcc: bcc.empty? ? nil : bcc,
       in_reply_to: message_id, references: refs,
       thread_id: original.thread_id,
       attachments: options[:attachments]
@@ -381,6 +384,46 @@ class GmailCLI
     messages
   end
 
+  # ── Reply addressing ──
+
+  # Where a reply goes. Replying to someone else's message: the sender (Reply-To
+  # first), as before. Replying to a message you sent yourself: the original
+  # recipients, as Gmail does. Without this a reply to your own message went to yourself.
+  def reply_to_addresses(headers)
+    sender = header(headers, 'Reply-To') || header(headers, 'From')
+    from_addr = parse_addresses(header(headers, 'From')).first
+    own = own_email
+    if own && from_addr && from_addr.address.casecmp?(own) && !header(headers, 'Reply-To')
+      original_to = parse_addresses(header(headers, 'To'))
+      return original_to.map(&:to_s) unless original_to.empty?
+    end
+    parse_addresses(sender).map(&:to_s)
+  end
+
+  def own_email
+    @own_email ||= @gmail.get_user_profile('me').email_address
+  end
+
+  # Added --cc/--bcc addresses, split on commas, with addresses that are already
+  # in `taken` (or repeated) left out. Compared case-insensitively.
+  def extra_addresses(value, taken: [])
+    seen = taken.flat_map { |t| parse_addresses(t) }.map { |a| a.address.downcase }
+    Array(value).flat_map { |v| parse_addresses(v) }.each_with_object([]) do |addr, list|
+      next if seen.include?(addr.address.downcase)
+
+      seen << addr.address.downcase
+      list << addr.to_s
+    end
+  end
+
+  def parse_addresses(value)
+    return [] if value.nil? || value.to_s.strip.empty?
+
+    Mail::AddressList.new(value.to_s).addresses
+  rescue Mail::Field::ParseError => e
+    error("Invalid email address: #{value}", 'USAGE', e.message)
+  end
+
   # ── Email building ──
 
   # Every email this CLI sends (send, reply) ends with this footer, so readers
@@ -429,7 +472,11 @@ class GmailCLI
     mail.to = to
     mail.subject = subject
     mail.cc = cc if cc
-    mail.bcc = bcc if bcc
+    if bcc
+      mail.bcc = bcc
+      # The mail gem leaves Bcc out of the raw message by default, so Gmail never saw it.
+      mail.header[:bcc].include_in_headers = true
+    end
     mail['In-Reply-To'] = in_reply_to if in_reply_to
     mail['References'] = references if references
 
@@ -553,6 +600,7 @@ def check_help(usage_text)
   end
 end
 
+if $PROGRAM_NAME == __FILE__ # tests load this file without running the CLI
 begin
   profile = GoogleClient.extract_profile!(ARGV)
   cli = GmailCLI.new(profile: profile)
@@ -652,12 +700,13 @@ begin
   when 'reply'
     check_help(<<~HELP)
       Usage: google-cli emails reply --id MESSAGE_ID [options]
-        Reply to a message (always ends with "Sent from my agent" and a robot emoji)
+        Reply in the same thread (always ends with "Sent from my agent" and a robot emoji)
+        Goes to the sender; for a message you sent yourself, to its original recipients.
         --id ID             Message ID to reply to (required)
         --text TEXT         Plain text body
         --html HTML         HTML body
-        --cc CC             CC recipients
-        --bcc BCC           BCC recipients
+        --cc CC             CC recipients (comma-separated; people already in To are skipped)
+        --bcc BCC           BCC recipients (same rule)
         --attachment PATH   Attachment file path (repeatable)
         --file PATH         Alias for --attachment
     HELP
@@ -796,7 +845,7 @@ begin
         get          Get full message (--id)
         thread       Get all messages in a thread (--id)
         send         Send email (--to, --subject, --text, --html, --cc, --bcc, --attachment)
-        reply        Reply to message (--id, --text, --html)
+        reply        Reply in the thread (--id, --text, --html, --cc, --bcc, --attachment)
         draft        Create draft (--id for reply, or --to --subject for new)
         drafts       Manage drafts (list, send)
         delete-draft Delete a draft (--id)
@@ -829,4 +878,5 @@ rescue Signet::AuthorizationError => e
 rescue StandardError => e
   puts JSON.generate(ok: false, error: e.message, code: 'ERROR', details: e.backtrace.first(3).join("\n"))
   exit 1
+end
 end

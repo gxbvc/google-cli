@@ -11,3 +11,7 @@ gem "google-apis-analyticsdata_v1beta", "~> 0.40"
 gem "googleauth", "~> 1.11"
 gem "mail", "~> 2.8"
 gem "webrick", "~> 1.8"
+
+group :test do
+  gem "minitest", "~> 5.25"
+end

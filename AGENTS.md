@@ -10,6 +10,8 @@ google-cli <emails|calendar|drive|tasks|analytics> <command> [options]   # "gmai
 
 **Every email from `send` and `reply` ends with "Sent from my agent 🤖"** (gray footer in HTML; no opt-out, never doubled). This marks it as agent-written, like the 🤖 prefix in slack-cli and imessages-cli. Do not add it yourself. Drafts get no footer, because Christian reviews and sends those.
 
+**Reply recipients:** `reply` goes to the sender (to the original recipients when you replied to a message you sent yourself, as Gmail does). `--cc` and `--bcc` take comma-separated addresses; one already in To or Cc is not added again (case-insensitive). `--bcc` works (older versions left the Bcc header out of the raw message). To let Christian review first, use `draft --id` and send from Gmail.
+
 ```
 google-cli emails <command> [options]
 
@@ -19,7 +21,7 @@ search     (alias for list --q)
 get        --id ID
 thread     --id THREAD_ID
 send       --to ADDR --subject SUBJ [--text TEXT] [--html HTML] [--cc CC] [--bcc BCC] [--attachment PATH ...] [--file PATH ...]
-reply      --id ID [--text TEXT] [--html HTML] [--cc CC] [--bcc BCC]
+reply      --id ID [--text TEXT] [--html HTML] [--cc CC] [--bcc BCC] [--attachment PATH ...] [--file PATH ...]  # stays in the thread
 draft      --id ID [--text TEXT] [--html HTML]           # reply draft
 draft      --to ADDR --subject SUBJ [--text TEXT] [--html HTML] [--cc CC] [--bcc BCC]  # new draft
 drafts list  [--limit N] [--page-token TOKEN]
@@ -42,6 +44,7 @@ google-cli emails get --id 18f1a2b3c4d5e6f7
 google-cli emails send --to "bob@x.com" --subject "Hi" --text "Hello"
 google-cli emails send --to "bob@x.com" --subject "Files" --text "See attached" --attachment ./file.pdf --attachment ./notes.txt
 google-cli emails reply --id 18f1a2b3c4d5e6f7 --text "Thanks"
+google-cli emails reply --id 18f1a2b3c4d5e6f7 --text "Adding Dan" --cc "dan@x.com" --attachment ./notes.txt
 google-cli emails archive --id 18f1a2b3c4d5e6f7
 ```
 

@@ -56,6 +56,7 @@ bundle exec ruby emails.rb thread --id THREAD_ID
 bundle exec ruby emails.rb send --to "bob@example.com" --subject "Hello" --text "Hi Bob"
 bundle exec ruby emails.rb send --to "bob@example.com" --subject "Files" --text "See attached" --attachment ./file.pdf --file ./notes.txt
 bundle exec ruby emails.rb reply --id MESSAGE_ID --text "Thanks!"
+bundle exec ruby emails.rb reply --id MESSAGE_ID --text "Adding Dan" --cc "dan@example.com" --attachment ./notes.txt
 
 # Drafts
 bundle exec ruby emails.rb draft --to "bob@example.com" --subject "Draft" --text "WIP"
@@ -158,3 +159,9 @@ bundle exec ruby tasks.rb delete --id TASK_ID
 ## Output Format
 
 All commands return JSON: `{"ok":true,"data":{...}}` on success, `{"ok":false,"error":"...","code":"..."}` on failure.
+
+## Tests
+
+```bash
+bundle exec ruby -Itest test/emails_reply_test.rb
+```
