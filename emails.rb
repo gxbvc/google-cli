@@ -11,6 +11,7 @@
 #   list         - List messages (--label, --q, --limit, --page-token)
 #   starred      - List starred messages (--limit, --page-token)
 #   get          - Get full message (--id)
+#   headers      - Print only the reply-matching headers of a message (--id)
 #   thread       - Get all messages in a thread (--id)
 #   send         - Send email (--to, --subject, --text, --html, --cc, --bcc, --attachment, --task)
 #   reply        - Reply in the thread (--id, --text, --html, --cc, --bcc, --attachment, --task)
@@ -105,6 +106,25 @@ class GmailCLI
 
     msg = @gmail.get_user_message('me', options[:id], format: 'full')
     success(extract_message(msg, full: true))
+  end
+
+  # The only headers `headers` ever asks for or prints. No body, subject, snippet or file name.
+  HEADER_READ_NAMES = %w[Message-ID In-Reply-To References From To Cc Date Authentication-Results X-GXB-Task].freeze
+
+  # Header-only read for reply matching. Asks Gmail for format=metadata with exactly these
+  # headers, and prints only these (a value is a string, an array when the header repeats,
+  # or null when absent). Never fetches a body and never prints a subject or snippet.
+  def headers(options)
+    error('Missing --id', 'USAGE') unless options[:id]
+
+    msg = @gmail.get_user_message('me', options[:id], format: 'metadata',
+                                  metadata_headers: HEADER_READ_NAMES)
+    found = msg.payload&.headers || []
+    printed = HEADER_READ_NAMES.to_h do |name|
+      values = found.select { |h| h.name.to_s.casecmp(name).zero? }.map(&:value)
+      [name, values.size > 1 ? values : values.first]
+    end
+    success(id: msg.id, thread: msg.thread_id, headers: printed)
   end
 
   def thread(options)
@@ -699,6 +719,16 @@ begin
     HELP
     options = parse_options([:id, '--id ID', nil])
     cli.get(options)
+
+  when 'headers'
+    check_help(<<~HELP)
+      Usage: google-cli emails headers --id MESSAGE_ID
+        Print only these headers as JSON: Message-ID, In-Reply-To, References, From, To, Cc, Date,
+        Authentication-Results, X-GXB-Task. Never a body, subject, snippet or file name.
+        --id ID    Message ID (required)
+    HELP
+    options = parse_options([:id, '--id ID', nil])
+    cli.headers(options)
 
   when 'thread'
     check_help(<<~HELP)

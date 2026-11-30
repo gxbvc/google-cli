@@ -21,6 +21,7 @@ list       [--label LABEL] [--q QUERY] [--limit N] [--page-token TOKEN]
 starred    [--limit N] [--page-token TOKEN]
 search     (alias for list --q)
 get        --id ID
+headers    --id ID   # only Message-ID, In-Reply-To, References, From, To, Cc, Date, Authentication-Results, X-GXB-Task; never a body, subject, snippet or file name
 thread     --id THREAD_ID
 send       --to ADDR --subject SUBJ [--text TEXT] [--html HTML] [--cc CC] [--bcc BCC] [--attachment PATH ...] [--file PATH ...] [--task ID]
 reply      --id ID [--text TEXT] [--html HTML] [--cc CC] [--bcc BCC] [--attachment PATH ...] [--file PATH ...] [--task ID]  # stays in the thread
