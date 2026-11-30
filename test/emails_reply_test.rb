@@ -15,15 +15,25 @@ class FakeGmail
   Result = Struct.new(:id, :thread_id, :label_ids)
 
   attr_reader :sent_raw, :sent_message
+  # readback: :keep (serve the sent copy's own Message-ID), :rewrite (Gmail changed it),
+  # :none (no Message-ID header), :fail (the read raises)
+  attr_accessor :readback
 
   def initialize(headers:, own: 'me@gmail.com', thread_id: 'THREAD1')
     @headers = headers.map { |n, v| Header.new(n, v) }
     @own = own
     @thread_id = thread_id
+    @readback = :keep
   end
 
-  def get_user_message(_user, _id, **_opts)
-    Original.new(Payload.new(@headers), @thread_id)
+  def get_user_message(_user, id, **_opts)
+    return Original.new(Payload.new(@headers), @thread_id) unless id == 'SENT1'
+
+    raise 'read failed' if @readback == :fail
+
+    sent_id = Mail.read_from_string(@sent_raw).message_id
+    value = { keep: "<#{sent_id}>", rewrite: '<rewritten@mail.gmail.com>', none: nil }.fetch(@readback)
+    Original.new(Payload.new(value ? [Header.new('Message-ID', value)] : []), @thread_id)
   end
 
   def get_user_profile(_user)
@@ -126,6 +136,100 @@ class EmailsReplyTest < Minitest::Test
     assert_equal 'THREAD1', gmail.sent_message.thread_id
   ensure
     File.delete(path) if path && File.exist?(path)
+  end
+
+  def run_cli(command, options, readback: :keep)
+    gmail = FakeGmail.new(headers: ORIGINAL)
+    gmail.readback = readback
+    cli = GmailCLI.allocate
+    cli.instance_variable_set(:@gmail, gmail)
+    out = StringIO.new
+    $stdout = out
+    begin
+      cli.public_send(command, options)
+    rescue SystemExit
+      nil
+    ensure
+      $stdout = STDOUT
+    end
+    [gmail, JSON.parse(out.string.lines.last)]
+  end
+
+  def test_send_sets_message_id_and_prints_ids
+    gmail, result = run_cli(:send_email, { to: 'a@example.com', subject: 'Hi', text: 'Hello' })
+    assert result['ok']
+    data = result['data']
+    sent_id = "<#{parsed(gmail).message_id}>"
+    assert_match(/\A<gxb-[0-9a-f]{32}@gmail\.com>\z/, sent_id)
+    assert_equal sent_id, data['message_id']
+    assert_equal true, data['message_id_confirmed']
+    assert_equal 'SENT1', data['id']
+    assert_nil gmail.sent_message.thread_id
+    assert_nil data['thread']
+  end
+
+  def test_reply_sets_message_id_and_keeps_thread_headers
+    gmail, result = run_reply(ORIGINAL, {})
+    data = result['data']
+    assert_equal "<#{parsed(gmail).message_id}>", data['message_id']
+    assert_equal true, data['message_id_confirmed']
+    assert_equal 'THREAD1', data['thread']
+    assert_equal '<orig@example.com>', parsed(gmail)['In-Reply-To'].to_s
+  end
+
+  def test_each_send_gets_a_new_message_id
+    _, first = run_cli(:send_email, { to: 'a@example.com', subject: 'Hi', text: 'Hello' })
+    _, second = run_cli(:send_email, { to: 'a@example.com', subject: 'Hi', text: 'Hello' })
+    refute_equal first['data']['message_id'], second['data']['message_id']
+  end
+
+  def test_changed_message_id_is_reported_not_hidden
+    gmail, result = run_cli(:send_email, { to: 'a@example.com', subject: 'Hi', text: 'Hello' }, readback: :rewrite)
+    data = result['data']
+    assert result['ok']
+    assert_equal '<rewritten@mail.gmail.com>', data['message_id']
+    assert_equal "<#{parsed(gmail).message_id}>", data['message_id_set']
+    assert_equal false, data['message_id_confirmed']
+    assert data['warning']
+  end
+
+  def test_missing_or_failed_readback_still_reports_the_send
+    %i[none fail].each do |mode|
+      gmail, result = run_cli(:send_email, { to: 'a@example.com', subject: 'Hi', text: 'Hello' }, readback: mode)
+      assert result['ok']
+      assert_equal "<#{parsed(gmail).message_id}>", result['data']['message_id']
+      assert_equal false, result['data']['message_id_confirmed']
+      assert result['data']['warning']
+    end
+  end
+
+  def test_task_adds_header_only_on_send
+    gmail, = run_cli(:send_email, { to: 'a@example.com', subject: 'Hi', text: 'Hello', task: '11498' })
+    mail = parsed(gmail)
+    assert_equal '11498', mail['X-GXB-Task'].to_s
+    assert_equal 'Hi', mail.subject
+    assert_equal 1, gmail.sent_raw.scan('11498').size
+  end
+
+  def test_task_adds_header_on_reply_and_drops_hash
+    gmail, = run_reply(ORIGINAL, { task: '#11498' })
+    mail = parsed(gmail)
+    assert_equal '11498', mail['X-GXB-Task'].to_s
+    assert_equal 'Re: Plan', mail.subject
+  end
+
+  def test_no_task_means_no_header
+    gmail, = run_cli(:send_email, { to: 'a@example.com', subject: 'Hi', text: 'Hello' })
+    assert_nil parsed(gmail)['X-GXB-Task']
+  end
+
+  def test_bad_task_sends_nothing
+    ['abc', '12 34', '1\nBcc: x@y.z', ''].each do |bad|
+      gmail, result = run_cli(:send_email, { to: 'a@example.com', subject: 'Hi', text: 'Hello', task: bad })
+      refute result['ok']
+      assert_equal 'USAGE', result['code']
+      assert_nil gmail.sent_raw
+    end
   end
 
   def test_invalid_cc_sends_nothing

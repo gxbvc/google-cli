@@ -12,6 +12,8 @@ google-cli <emails|calendar|drive|tasks|analytics> <command> [options]   # "gmai
 
 **Reply recipients:** `reply` goes to the sender (to the original recipients when you replied to a message you sent yourself, as Gmail does). `--cc` and `--bcc` take comma-separated addresses; one already in To or Cc is not added again (case-insensitive). `--bcc` works (older versions left the Bcc header out of the raw message). To let Christian review first, use `draft --id` and send from Gmail.
 
+**Message-ID and task header:** `send` and `reply` set the RFC Message-ID themselves (`<gxb-RANDOM@sender-domain>`), then read the sent copy back to check that Gmail kept it. The output holds `message_id`, `id` (Gmail message id), `thread` (Gmail thread id) and `message_id_confirmed`. If Gmail changed the id, `message_id` is the one on the sent copy, `message_id_set` is ours, and `warning` says so. If the read-back fails the mail is still sent: `message_id_confirmed` is false and `warning` says why. `--task ID` adds the header `X-GXB-Task: ID` (task number, digits only; a leading # is dropped). It never changes the subject or the body.
+
 ```
 google-cli emails <command> [options]
 
@@ -20,8 +22,8 @@ starred    [--limit N] [--page-token TOKEN]
 search     (alias for list --q)
 get        --id ID
 thread     --id THREAD_ID
-send       --to ADDR --subject SUBJ [--text TEXT] [--html HTML] [--cc CC] [--bcc BCC] [--attachment PATH ...] [--file PATH ...]
-reply      --id ID [--text TEXT] [--html HTML] [--cc CC] [--bcc BCC] [--attachment PATH ...] [--file PATH ...]  # stays in the thread
+send       --to ADDR --subject SUBJ [--text TEXT] [--html HTML] [--cc CC] [--bcc BCC] [--attachment PATH ...] [--file PATH ...] [--task ID]
+reply      --id ID [--text TEXT] [--html HTML] [--cc CC] [--bcc BCC] [--attachment PATH ...] [--file PATH ...] [--task ID]  # stays in the thread
 draft      --id ID [--text TEXT] [--html HTML]           # reply draft
 draft      --to ADDR --subject SUBJ [--text TEXT] [--html HTML] [--cc CC] [--bcc BCC]  # new draft
 drafts list  [--limit N] [--page-token TOKEN]

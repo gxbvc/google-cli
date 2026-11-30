@@ -12,8 +12,8 @@
 #   starred      - List starred messages (--limit, --page-token)
 #   get          - Get full message (--id)
 #   thread       - Get all messages in a thread (--id)
-#   send         - Send email (--to, --subject, --text, --html, --cc, --bcc, --attachment)
-#   reply        - Reply in the thread (--id, --text, --html, --cc, --bcc, --attachment)
+#   send         - Send email (--to, --subject, --text, --html, --cc, --bcc, --attachment, --task)
+#   reply        - Reply in the thread (--id, --text, --html, --cc, --bcc, --attachment, --task)
 #   draft        - Create draft reply (--id, --text, --html) or new draft (--to, --subject, --text)
 #   drafts list  - List drafts (--limit, --page-token)
 #   drafts send  - Send an existing draft (--id)
@@ -44,6 +44,7 @@ require 'optparse'
 require 'base64'
 require 'stringio'
 require 'tempfile'
+require 'securerandom'
 require 'mail'
 require_relative 'lib/google_client'
 
@@ -140,14 +141,15 @@ class GmailCLI
       to: options[:to], subject: options[:subject],
       text: options[:text], html: options[:html],
       cc: options[:cc], bcc: options[:bcc],
-      attachments: options[:attachments]
+      attachments: options[:attachments], task: task_number(options[:task])
     )
 
-    success(id: result.id, thread: result.thread_id, labels: result.label_ids)
+    success(sent_summary(*result))
   end
 
   def reply(options)
     error('Missing --id', 'USAGE') unless options[:id]
+    task = task_number(options[:task])
 
     original = @gmail.get_user_message('me', options[:id], format: 'metadata',
                                        metadata_headers: %w[From To Subject Message-ID References])
@@ -167,10 +169,10 @@ class GmailCLI
       cc: cc.empty? ? nil : cc, bcc: bcc.empty? ? nil : bcc,
       in_reply_to: message_id, references: refs,
       thread_id: original.thread_id,
-      attachments: options[:attachments]
+      attachments: options[:attachments], task: task
     )
 
-    success(id: result.id, thread: result.thread_id, labels: result.label_ids)
+    success(sent_summary(*result))
   end
 
   # ── Commands: drafts ──
@@ -447,13 +449,61 @@ class GmailCLI
     html.match?(%r{</body>}i) ? html.sub(%r{</body>}i) { "#{footer}</body>" } : "#{html}#{footer}"
   end
 
+  TASK_HEADER = 'X-GXB-Task'
+
+  # --task ID: a task number (digits only; a leading # is dropped). It goes into
+  # the X-GXB-Task header only, never into the subject or the body.
+  def task_number(value)
+    return nil if value.nil?
+
+    number = value.to_s.strip.sub(/\A#/, '')
+    error("Invalid --task: #{value} (use the task number, digits only)", 'USAGE') unless number.match?(/\A\d+\z/)
+    number
+  end
+
+  # Our own RFC Message-ID, set before the send so we know it without a read.
+  # Random, and it appears only in mail we send. Domain is the sender's own.
+  def new_message_id
+    domain = own_email.to_s.split('@', 2)[1]
+    domain = 'gxb.vc' if domain.nil? || domain.empty?
+    "<gxb-#{SecureRandom.hex(16)}@#{domain}>"
+  end
+
+  # Output of send and reply. Reads the sent copy back to check that Gmail kept
+  # our Message-ID. If the read fails or the id differs, the mail is already
+  # sent: report what we know and say so, never raise.
+  def sent_summary(result, message_id)
+    summary = { message_id: message_id, id: result.id, thread: result.thread_id, labels: result.label_ids }
+    begin
+      sent = @gmail.get_user_message('me', result.id, format: 'metadata', metadata_headers: %w[Message-ID])
+      actual = header(sent.payload&.headers || [], 'Message-ID')
+      if actual.nil?
+        summary[:message_id_confirmed] = false
+        summary[:warning] = 'Sent copy has no Message-ID header; the printed message_id is the one we set'
+      elsif actual.strip == message_id
+        summary[:message_id_confirmed] = true
+      else
+        summary[:message_id] = actual.strip
+        summary[:message_id_confirmed] = false
+        summary[:message_id_set] = message_id
+        summary[:warning] = 'Gmail changed the Message-ID; message_id is the one on the sent copy'
+      end
+    rescue StandardError => e
+      summary[:message_id_confirmed] = false
+      summary[:warning] = "Could not read the sent copy back: #{e.class}"
+    end
+    summary
+  end
+
+  # Returns [result, message_id].
   def send_message(to:, subject:, text: nil, html: nil, cc: nil, bcc: nil,
-                   in_reply_to: nil, references: nil, thread_id: nil, attachments: nil)
+                   in_reply_to: nil, references: nil, thread_id: nil, attachments: nil, task: nil)
     html = with_footer_html(html) if html
     text = with_footer_text(text) if text || !html
+    message_id = new_message_id
     mail = build_mail(to: to, subject: subject, text: text, html: html,
                       cc: cc, bcc: bcc, in_reply_to: in_reply_to, references: references,
-                      attachments: attachments)
+                      attachments: attachments, message_id: message_id, task: task)
 
     tmpfile = Tempfile.new(['gmail', '.eml'])
     tmpfile.write(mail.to_s)
@@ -461,14 +511,17 @@ class GmailCLI
 
     msg = Google::Apis::GmailV1::Message.new
     msg.thread_id = thread_id if thread_id
-    @gmail.send_user_message('me', msg, upload_source: tmpfile.path, content_type: 'message/rfc822')
+    result = @gmail.send_user_message('me', msg, upload_source: tmpfile.path, content_type: 'message/rfc822')
+    [result, message_id]
   ensure
     tmpfile&.unlink
   end
 
   def build_mail(to:, subject:, text: nil, html: nil, cc: nil, bcc: nil,
-                 in_reply_to: nil, references: nil, attachments: nil)
+                 in_reply_to: nil, references: nil, attachments: nil, message_id: nil, task: nil)
     mail = Mail.new
+    mail.message_id = message_id if message_id
+    mail[TASK_HEADER] = task if task
     mail.to = to
     mail.subject = subject
     mail.cc = cc if cc
@@ -683,6 +736,8 @@ begin
         --bcc BCC               BCC recipients
         --attachment PATH       Attachment file path (repeatable)
         --file PATH             Alias for --attachment
+        --task ID               Add the header X-GXB-Task: ID (task number; header only, no text change)
+      Prints message_id (the RFC Message-ID, set by us and read back from the sent copy), id, thread.
       Example: google-cli emails send --to "bob@example.com" --subject "Hello" --text "Hi" --attachment ./notes.txt
     HELP
     options = parse_options(
@@ -693,7 +748,8 @@ begin
       [:cc, '--cc CC', nil],
       [:bcc, '--bcc BCC', nil],
       [:attachments, '--attachment PATH', nil, true],
-      [:attachments, '--file PATH', nil, true]
+      [:attachments, '--file PATH', nil, true],
+      [:task, '--task ID', nil]
     )
     cli.send_email(options)
 
@@ -709,6 +765,8 @@ begin
         --bcc BCC           BCC recipients (same rule)
         --attachment PATH   Attachment file path (repeatable)
         --file PATH         Alias for --attachment
+        --task ID           Add the header X-GXB-Task: ID (task number; header only, no text change)
+      Prints message_id (the RFC Message-ID, set by us and read back from the sent copy), id, thread.
     HELP
     options = parse_options(
       [:id, '--id ID', nil],
@@ -717,7 +775,8 @@ begin
       [:cc, '--cc CC', nil],
       [:bcc, '--bcc BCC', nil],
       [:attachments, '--attachment PATH', nil, true],
-      [:attachments, '--file PATH', nil, true]
+      [:attachments, '--file PATH', nil, true],
+      [:task, '--task ID', nil]
     )
     cli.reply(options)
 
