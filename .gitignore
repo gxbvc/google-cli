@@ -1,3 +1,6 @@
 .env
 vendor/
 .bundle/
+# downloaded attachments and personal files never go in this public repo
+*.pdf
+*.zip
