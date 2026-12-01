@@ -46,6 +46,8 @@ require 'base64'
 require 'stringio'
 require 'tempfile'
 require 'securerandom'
+require 'open3'
+require 'timeout'
 require 'mail'
 require_relative 'lib/google_client'
 
@@ -156,15 +158,16 @@ class GmailCLI
   def send_email(options)
     error('Missing --to', 'USAGE') unless options[:to]
     error('Missing --subject', 'USAGE') unless options[:subject]
+    task = task_number(options[:task])
 
     result = send_message(
       to: options[:to], subject: options[:subject],
       text: options[:text], html: options[:html],
       cc: options[:cc], bcc: options[:bcc],
-      attachments: options[:attachments], task: task_number(options[:task])
+      attachments: options[:attachments], task: task
     )
 
-    success(sent_summary(*result))
+    success(finish_send(result, task, options[:to], options[:cc], options[:bcc]))
   end
 
   def reply(options)
@@ -192,7 +195,7 @@ class GmailCLI
       attachments: options[:attachments], task: task
     )
 
-    success(sent_summary(*result))
+    success(finish_send(result, task, to, cc, bcc))
   end
 
   # ── Commands: drafts ──
@@ -515,6 +518,44 @@ class GmailCLI
     summary
   end
 
+  TASKS_CLI_ENV = 'GXB_TASKS_CLI'
+  RECORD_TIMEOUT = 30
+
+  # The printed summary, plus (with --task) the record of the send on the task. The mail is already sent
+  # here, so a record failure is only a warning: on stderr and in the summary, never an error.
+  def finish_send(sent, task, *recipient_lists)
+    summary = sent_summary(*sent)
+    summary[:task_record] = record_on_task(summary, task, recipient_lists) if task
+    summary
+  end
+
+  # Calls `tasks-cli --profile email-recorder:gmail emails record` with the Message-ID read back from the
+  # sent copy (never the one we set when the read-back failed), the Gmail ids and the recipient DOMAINS only.
+  def record_on_task(summary, task, recipient_lists)
+    unless summary[:message_id_confirmed] || summary[:message_id_set]
+      return record_warning('no Message-ID was read back from the sent copy, so nothing was recorded on the task')
+    end
+
+    domains = recipient_lists.flat_map { |list| Array(list).flat_map { |v| parse_addresses(v) } }
+                             .map { |a| a.address.to_s.split('@', 2)[1].to_s.downcase }.reject(&:empty?).uniq.sort
+    argv = [ENV[TASKS_CLI_ENV].to_s.empty? ? 'tasks-cli' : ENV[TASKS_CLI_ENV],
+            '--profile', 'email-recorder:gmail', 'emails', 'record', task, '--account', 'gmail',
+            "--sent-message-id=#{summary[:message_id]}", "--provider-message-id=#{summary[:id]}",
+            "--thread-id=#{summary[:thread]}", "--recipient-domains=#{domains.join(',')}"]
+    stdout, _stderr, status = Timeout.timeout(RECORD_TIMEOUT) { Open3.capture3(*argv) }
+    answer = JSON.parse(stdout.to_s.lines.last.to_s)
+    return { recorded: true, id: answer.dig('data', 'id') } if status.success? && answer['ok']
+
+    record_warning("tasks-cli did not record the send: #{answer['code']} #{answer['error']}".strip[0, 300])
+  rescue StandardError => e
+    record_warning("could not record the send on the task: #{e.class}")
+  end
+
+  def record_warning(text)
+    warn "Warning: #{text}. The email was sent."
+    { recorded: false, warning: text }
+  end
+
   # Returns [result, message_id].
   def send_message(to:, subject:, text: nil, html: nil, cc: nil, bcc: nil,
                    in_reply_to: nil, references: nil, thread_id: nil, attachments: nil, task: nil)
@@ -767,6 +808,7 @@ begin
         --attachment PATH       Attachment file path (repeatable)
         --file PATH             Alias for --attachment
         --task ID               Add the header X-GXB-Task: ID (task number; header only, no text change)
+                                and, after the send, record it on the task (tasks-cli --profile email-recorder:gmail emails record; a failure is a warning, the send stands)
       Prints message_id (the RFC Message-ID, set by us and read back from the sent copy), id, thread.
       Example: google-cli emails send --to "bob@example.com" --subject "Hello" --text "Hi" --attachment ./notes.txt
     HELP
@@ -796,6 +838,7 @@ begin
         --attachment PATH   Attachment file path (repeatable)
         --file PATH         Alias for --attachment
         --task ID           Add the header X-GXB-Task: ID (task number; header only, no text change)
+                            and, after the send, record it on the task (a failure is a warning, the send stands)
       Prints message_id (the RFC Message-ID, set by us and read back from the sent copy), id, thread.
     HELP
     options = parse_options(

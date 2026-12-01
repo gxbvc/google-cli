@@ -14,6 +14,8 @@ google-cli <emails|calendar|drive|tasks|analytics> <command> [options]   # "gmai
 
 **Message-ID and task header:** `send` and `reply` set the RFC Message-ID themselves (`<gxb-RANDOM@sender-domain>`), then read the sent copy back to check that Gmail kept it. The output holds `message_id`, `id` (Gmail message id), `thread` (Gmail thread id) and `message_id_confirmed`. If Gmail changed the id, `message_id` is the one on the sent copy, `message_id_set` is ours, and `warning` says so. If the read-back fails the mail is still sent: `message_id_confirmed` is false and `warning` says why. `--task ID` adds the header `X-GXB-Task: ID` (task number, digits only; a leading # is dropped). It never changes the subject or the body.
 
+**Recording on the task:** with `--task ID`, after a successful send the CLI runs `tasks-cli --profile email-recorder:gmail emails record ID ...` with the Message-ID read back from the sent copy (never the one we set: if the read-back failed, nothing is recorded), the Gmail message id, the thread id and the recipient DOMAINS (never addresses). The output gets `task_record`: `{recorded:true,id}` or `{recorded:false,warning}`. A record failure prints `Warning: ...` on stderr and never fails the send. `GXB_TASKS_CLI` names another tasks-cli program (tests use a fake).
+
 ```
 google-cli emails <command> [options]
 

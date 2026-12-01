@@ -58,6 +58,16 @@ class EmailsReplyTest < Minitest::Test
     'References' => '<earlier@example.com>'
   }.freeze
 
+  # --task now also calls tasks-cli; these tests must never reach the real one.
+  def setup
+    @saved_tasks_cli = ENV['GXB_TASKS_CLI']
+    ENV['GXB_TASKS_CLI'] = '/usr/bin/false'
+  end
+
+  def teardown
+    ENV['GXB_TASKS_CLI'] = @saved_tasks_cli
+  end
+
   def run_reply(headers, options, own: 'me@gmail.com')
     gmail = FakeGmail.new(headers: headers, own: own)
     cli = GmailCLI.allocate
