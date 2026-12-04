@@ -219,6 +219,27 @@ class CalendarCLI
     success(extract_event(result))
   end
 
+  RSVP_RESPONSES = %w[accepted declined tentative].freeze
+
+  # Answer an invitation as the signed-in account: sets only this account's own responseStatus
+  # (the attendee with self=true) and tells the organizer (sendUpdates all). Changes nothing else.
+  def rsvp(options)
+    error('Missing --id', 'USAGE') unless options[:id]
+    response = options[:response].to_s
+    error("--response must be one of #{RSVP_RESPONSES.join(', ')}", 'USAGE') unless RSVP_RESPONSES.include?(response)
+
+    cal_id = options[:calendar_id] || 'primary'
+    event = @calendar.get_event(cal_id, options[:id])
+    attendees = event.attendees || []
+    me = attendees.find { |a| a.self }
+    error('This account is not an attendee of that event', 'NOT_ATTENDEE') unless me
+
+    me.response_status = response
+    patch = Google::Apis::CalendarV3::Event.new(attendees: attendees)
+    result = @calendar.patch_event(cal_id, options[:id], patch, send_updates: 'all')
+    success(extract_event(result))
+  end
+
   def delete(options)
     error('Missing --id', 'USAGE') unless options[:id]
 
@@ -304,6 +325,7 @@ def check_help(usage_text)
   end
 end
 
+if $PROGRAM_NAME == __FILE__ # tests load this file without running the CLI
 begin
   profile = GoogleClient.extract_profile!(ARGV)
   cli = CalendarCLI.new(profile: profile)
@@ -406,6 +428,18 @@ begin
     )
     cli.update(options)
 
+  when 'rsvp'
+    check_help(<<~HELP)
+      Usage: google-cli calendar rsvp --id EVENT_ID --response accepted|declined|tentative [--calendar-id ID]
+        Answer an invitation as this account (only your own response changes; the organizer is told)
+    HELP
+    options = parse_options(
+      CALENDAR_ID_OPT,
+      [:id, '--id ID', nil],
+      [:response, '--response R', nil]
+    )
+    cli.rsvp(options)
+
   when 'delete'
     check_help(<<~HELP)
       Usage: google-cli calendar delete --id EVENT_ID [options]
@@ -485,4 +519,5 @@ rescue Signet::AuthorizationError => e
 rescue StandardError => e
   puts JSON.generate(ok: false, error: e.message, code: 'ERROR', details: e.backtrace.first(3).join("\n"))
   exit 1
+end
 end
